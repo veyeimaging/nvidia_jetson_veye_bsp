@@ -86,6 +86,7 @@ struct veyecam {
 	s64 last_wdr_et_val;
 	struct camera_common_data	*s_data;
 	struct tegracam_device		*tc_dev;
+	int				reset_gpio; /* compatible with JP5/6/7, like gxcam/mvcam */
 };
 
 static const struct regmap_config sensor_regmap_config = {
@@ -453,6 +454,7 @@ static int veyecam_power_on(struct camera_common_data *s_data)
 {
 	//int err = 0;
 	struct camera_common_power_rail *pw = s_data->power;
+	struct veyecam *priv = (struct veyecam *)s_data->priv;
 	//struct camera_common_pdata *pdata = s_data->pdata;
 	struct device *dev = s_data->dev;
 
@@ -469,10 +471,10 @@ static int veyecam_power_on(struct camera_common_data *s_data)
 	}*/
 
 	/*exit reset mode: XCLR */
-	if (pw->reset_gpio) {
-		//gpio_set_value(pw->reset_gpio, 0);
+	if (priv && priv->reset_gpio) {
+		//gpio_set_value(priv->reset_gpio, 0);
 		//usleep_range(30, 50);
-		gpio_set_value(pw->reset_gpio, 1);
+		gpio_set_value(priv->reset_gpio, 1);
         debug_printk("veyecam set resetio high!\n");
 		msleep(1);
 	}else{
@@ -508,8 +510,8 @@ static int veyecam_power_off(struct camera_common_data *s_data)
 	}*/
 	/* enter reset mode: XCLR */
 	usleep_range(1, 2);
-	if (pw->reset_gpio)
-		gpio_set_value(pw->reset_gpio, 0);
+	if (priv && priv->reset_gpio)
+		gpio_set_value(priv->reset_gpio, 0);
 
 power_off_done:
 	pw->state = SWITCH_OFF;
@@ -542,7 +544,6 @@ static int veyecam_power_get(struct tegracam_device *tc_dev)
         else
             clk_set_parent(pw->mclk, parent);
     }
-	pw->reset_gpio = pdata->reset_gpio;
 
 	pw->state = SWITCH_OFF;
     VEYE_TRACE
@@ -568,7 +569,6 @@ static struct camera_common_pdata *veyecam_parse_dt(struct tegracam_device *tc_d
 	const struct of_device_id *match;
 	//struct camera_common_pdata *ret = NULL;
 	int err;
-	int gpio;
 
 	if (!np)
 		return NULL;
@@ -584,17 +584,6 @@ static struct camera_common_pdata *veyecam_parse_dt(struct tegracam_device *tc_d
 	if (!board_priv_pdata)
 		return NULL;
 
-	gpio = of_get_named_gpio(np, "reset-gpios", 0);
-	if (gpio < 0) {
-		//if (gpio == -EPROBE_DEFER)
-		//	ret = ERR_PTR(-EPROBE_DEFER);
-		dev_err(dev, "reset-gpios not found \n");
-        board_priv_pdata->reset_gpio = 0;
-		//goto error;
-	}else{
-        board_priv_pdata->reset_gpio = (unsigned int)gpio;
-    }
-    
 	err = of_property_read_string(np, "mclk", &board_priv_pdata->mclk_name);
 	if (err)
 		dev_dbg(dev, "mclk name not present, "
@@ -834,6 +823,13 @@ static int veyecam_board_setup(struct veyecam *priv)
 	int err = 0;
    // u8 reg_val[2];
 	dev_dbg(dev, "%s++\n", __func__);
+
+	/* reset gpio: private field, compatible with JP5/6/7 (same as gxcam/mvcam) */
+	priv->reset_gpio = of_get_named_gpio(dev->of_node, "reset-gpios", 0);
+	if (priv->reset_gpio < 0) {
+		dev_err(dev, "reset-gpios not found\n");
+		priv->reset_gpio = 0;
+	}
 
 	err = camera_common_mclk_enable(s_data);
 	if (err) {
